@@ -1,0 +1,77 @@
+@model TransactionStatsDto
+@{
+    ViewData["Title"] = "Reports";
+    var days = (int)ViewBag.Days;
+}
+
+<div class="d-flex justify-content-between align-items-center mb-1">
+    <h1 class="h3 mb-0">Transaction Reports</h1>
+    <form method="get" class="d-flex gap-2 align-items-center">
+        <label class="form-label mb-0 text-nowrap" for="days">Last</label>
+        <select name="days" id="days" class="form-select" style="width: auto" onchange="this.form.submit()">
+            @foreach (var option in new[] { 7, 30, 90, 365 })
+            {
+                <option value="@option" selected="@(option == days)">@option days</option>
+            }
+        </select>
+    </form>
+</div>
+<p class="text-muted">
+    Served from <strong>ClickHouse</strong> — the read database kept in sync from MSSQL by
+    <strong>Debezium CDC &rarr; Kafka &rarr; ClickHouse Kafka engine</strong>.
+</p>
+
+<div class="row g-4">
+    <div class="col-lg-6">
+        <h2 class="h5">Daily volume by type</h2>
+        @if (Model.DailyVolume.Count == 0)
+        {
+            <div class="alert alert-info">No data yet. Make some deposits/transfers, then give the CDC pipeline a few seconds.</div>
+        }
+        else
+        {
+            <table class="table table-sm table-striped">
+                <thead>
+                    <tr><th>Day</th><th>Type</th><th class="text-end">Count</th><th class="text-end">Total</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in Model.DailyVolume)
+                    {
+                        <tr>
+                            <td>@row.Day.ToString("yyyy-MM-dd")</td>
+                            <td>@row.Type</td>
+                            <td class="text-end">@row.Count</td>
+                            <td class="text-end">@row.Total.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+    <div class="col-lg-6">
+        <h2 class="h5">Totals per account</h2>
+        @if (Model.AccountTotals.Count == 0)
+        {
+            <div class="alert alert-info">No data yet.</div>
+        }
+        else
+        {
+            <table class="table table-sm table-striped">
+                <thead>
+                    <tr><th>Account</th><th class="text-end">Txns</th><th class="text-end">In</th><th class="text-end">Out</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var row in Model.AccountTotals)
+                    {
+                        <tr>
+                            <td><code>@row.AccountId.ToString()[..8]…</code></td>
+                            <td class="text-end">@row.TransactionCount</td>
+                            <td class="text-end text-success">@row.TotalDeposited.ToString("N2")</td>
+                            <td class="text-end text-danger">@row.TotalWithdrawn.ToString("N2")</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    </div>
+</div>
