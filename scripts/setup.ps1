@@ -1,18 +1,22 @@
 # One-shot environment setup:
 #   docker compose up -> create DB -> EF migrations -> enable CDC -> register Debezium connector.
 # Run from the repository root:  .\scripts\setup.ps1
-$ErrorActionPreference = "Stop"
+# Note: native commands are invoked via cmd /c where they may write progress to stderr,
+# because Windows PowerShell 5.1 turns native stderr output into script-terminating errors.
+$ErrorActionPreference = "Continue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
+$sqlcmd = "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P Your_password123 -C -b"
+
 Write-Host "==> Starting containers (sqlserver, mongo, redis, kafka, debezium connect, clickhouse)..." -ForegroundColor Cyan
-docker compose -f docker/docker-compose.yml up -d
+cmd /c "docker compose -f docker/docker-compose.yml up -d"
 if ($LASTEXITCODE -ne 0) { throw "docker compose up failed" }
 
 Write-Host "==> Waiting for SQL Server to become healthy..." -ForegroundColor Cyan
 $deadline = (Get-Date).AddMinutes(3)
 while ($true) {
-    docker exec banking-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P Your_password123 -C -Q "SELECT 1" -b *> $null
+    cmd /c "docker exec banking-sqlserver $sqlcmd -Q `"SELECT 1`" >nul 2>&1"
     if ($LASTEXITCODE -eq 0) { break }
     if ((Get-Date) -gt $deadline) { throw "SQL Server did not become ready in time." }
     Start-Sleep -Seconds 5
@@ -20,25 +24,23 @@ while ($true) {
 Write-Host "    SQL Server is up." -ForegroundColor Green
 
 Write-Host "==> Creating BankingDb if missing..." -ForegroundColor Cyan
-docker exec banking-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P Your_password123 -C -b `
-    -Q "IF DB_ID('BankingDb') IS NULL CREATE DATABASE BankingDb"
+cmd /c "docker exec banking-sqlserver $sqlcmd -Q `"IF DB_ID('BankingDb') IS NULL CREATE DATABASE BankingDb`""
 if ($LASTEXITCODE -ne 0) { throw "Failed to create BankingDb" }
 
 Write-Host "==> Applying EF Core migrations..." -ForegroundColor Cyan
-dotnet tool restore
-dotnet ef database update --project src/Banking.Infrastructure --startup-project src/Banking.WebApi
+cmd /c "dotnet tool restore"
+cmd /c "dotnet ef database update --project src/Banking.Infrastructure --startup-project src/Banking.WebApi"
 if ($LASTEXITCODE -ne 0) { throw "EF migration failed" }
 
 Write-Host "==> Enabling CDC on BankingDb (Accounts, Transactions)..." -ForegroundColor Cyan
-docker exec banking-sqlserver /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P Your_password123 -C -b `
-    -i /scripts/init-cdc.sql
+cmd /c "docker exec banking-sqlserver $sqlcmd -i /scripts/init-cdc.sql"
 if ($LASTEXITCODE -ne 0) { throw "Enabling CDC failed" }
 
 Write-Host "==> Waiting for Kafka Connect REST API..." -ForegroundColor Cyan
 $deadline = (Get-Date).AddMinutes(3)
 while ($true) {
     try {
-        Invoke-RestMethod -Uri "http://localhost:8083/" -TimeoutSec 5 | Out-Null
+        Invoke-RestMethod -Uri "http://localhost:8083/" -TimeoutSec 5 -ErrorAction Stop | Out-Null
         break
     } catch {
         if ((Get-Date) -gt $deadline) { throw "Kafka Connect did not become ready in time." }
@@ -51,20 +53,22 @@ Write-Host "==> Registering the Debezium SQL Server connector..." -ForegroundCol
 $connectorJson = Get-Content docker/debezium/register-connector.json -Raw
 $connector = $connectorJson | ConvertFrom-Json
 $existing = $null
-try { $existing = Invoke-RestMethod -Uri "http://localhost:8083/connectors/$($connector.name)" } catch {}
+try {
+    $existing = Invoke-RestMethod -Uri "http://localhost:8083/connectors/$($connector.name)" -ErrorAction Stop
+} catch {}
 if ($null -eq $existing) {
     Invoke-RestMethod -Method Post -Uri "http://localhost:8083/connectors" `
-        -ContentType "application/json" -Body $connectorJson | Out-Null
+        -ContentType "application/json" -Body $connectorJson -ErrorAction Stop | Out-Null
     Write-Host "    Connector created." -ForegroundColor Green
 } else {
     $configBody = $connector.config | ConvertTo-Json
     Invoke-RestMethod -Method Put -Uri "http://localhost:8083/connectors/$($connector.name)/config" `
-        -ContentType "application/json" -Body $configBody | Out-Null
+        -ContentType "application/json" -Body $configBody -ErrorAction Stop | Out-Null
     Write-Host "    Connector already existed - config updated." -ForegroundColor Green
 }
 
 Start-Sleep -Seconds 5
-$status = Invoke-RestMethod -Uri "http://localhost:8083/connectors/$($connector.name)/status"
+$status = Invoke-RestMethod -Uri "http://localhost:8083/connectors/$($connector.name)/status" -ErrorAction Stop
 Write-Host "==> Connector state: $($status.connector.state); tasks: $(($status.tasks | ForEach-Object { $_.state }) -join ', ')" -ForegroundColor Cyan
 
 Write-Host ""

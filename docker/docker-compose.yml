@@ -11,7 +11,8 @@ services:
       # SQL Server Agent is required for CDC capture jobs.
       MSSQL_AGENT_ENABLED: "true"
     ports:
-      - "1433:1433"
+      # 14333 on the host to avoid clashing with a locally installed SQL Server on 1433.
+      - "14333:1433"
     volumes:
       - sqlserver-data:/var/opt/mssql
       - ./mssql:/scripts:ro
@@ -81,6 +82,10 @@ services:
     container_name: banking-clickhouse
     depends_on:
       - kafka
+    environment:
+      CLICKHOUSE_USER: banking
+      CLICKHOUSE_PASSWORD: clickhouse123
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     ports:
       - "8123:8123"
       - "9000:9000"
